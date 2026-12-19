@@ -19,7 +19,7 @@ jobs:
           Copy-Item launcher/web app -Recurse
           Copy-Item "$pkg/lib/net462/Microsoft.Web.WebView2.Core.dll","$pkg/lib/net462/Microsoft.Web.WebView2.WinForms.dll","$pkg/runtimes/win-x64/native/WebView2Loader.dll" app
           Copy-Item "$pkg/LICENSE*" app
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /target:winexe /platform:x64 /out:app/ASOSH-Launcher.exe /reference:app/Microsoft.Web.WebView2.Core.dll /reference:app/Microsoft.Web.WebView2.WinForms.dll desktop/Launcher.cs
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /codepage:65001 /target:winexe /platform:x64 /out:app\ASOSH-Launcher.exe /reference:app\Microsoft.Web.WebView2.Core.dll /reference:app\Microsoft.Web.WebView2.WinForms.dll .\desktop\Launcher.cs
           if ($LASTEXITCODE) {throw "Compiler failure"}
           $proc = Start-Process app/ASOSH-Launcher.exe -ArgumentList '--check' -PassThru
           if (!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {throw "WebView2 smoke test failed $($proc.ExitCode)"}
