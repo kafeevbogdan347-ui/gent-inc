@@ -1,0 +1,76 @@
+name: Launcher 0.1 Alpha
+on:
+  push:
+    branches: [main]
+    paths: ['launcher/**', '.github/workflows/alpha.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd launcher
+          mkdir Launcher.iconset
+          sips -s format png web/icon.svg --out mark.png || true
+          if test -s mark.png; then
+            for n in 16 32 128 256 512; do
+              sips -z "$n" "$n" mark.png --out "Launcher.iconset/icon_${n}x${n}.png"
+              sips -z "$((n*2))" "$((n*2))" mark.png --out "Launcher.iconset/icon_${n}x${n}@2x.png"
+            done
+            iconutil -c icns Launcher.iconset
+          else
+            sed -i '' '/^cp Launcher.icns/d' mac.sh
+          fi
+          bash mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: ASOSH-Launcher-macOS.zip
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd launcher
+          node --check web/app.js
+          node --check web/followups.js
+          if git grep -IlE 'BEGIN (RSA |EC )?PRIVATE KEY|github_pat_[[:alnum:]_]{30,}|gh[pousr]_[[:alnum:]]{36}' -- .; then exit 1; fi
+          chmod +x start.sh
+          mkdir -p dist assets classes dex
+          zip -qr dist/ASOSH-Launcher-Linux-Web.zip web start.sh
+          zip -qr dist/ASOSH-Launcher-Windows-Web.zip web Start.cmd
+          python3 android/pack.py
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          aapt2 link -I "$platform" --manifest android/AndroidManifest.xml -A assets -o unsigned.apk
+          javac -source 8 -target 8 -classpath "$platform" -d classes android/MainActivity.java
+          d8 --min-api 26 --lib "$platform" --output dex classes/ru/asosh2/launcher/*.class
+          (cd dex && zip -q ../unsigned.apk classes.dex)
+          zipalign -f 4 unsigned.apk aligned.apk
+          export PASS=$(openssl rand -hex 24)
+          keytool -genkeypair -alias alpha -keystore "$RUNNER_TEMP/alpha.p12" -storepass:env PASS -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Gent Public Alpha"
+          apksigner sign --ks "$RUNNER_TEMP/alpha.p12" --ks-pass env:PASS --v4-signing-enabled false --out dist/ASOSH-Launcher-Alpha.apk aligned.apk
+          apksigner verify dist/ASOSH-Launcher-Alpha.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable
+          path: launcher/dist/
+  release:
+    needs: [mac, portable]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - run: |
+          cd dist
+          sha256sum *.zip *.apk > SHA256SUMS.txt
+          gh release create v0.1.0-alpha --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "ASOSH Launcher 0.1 Alpha" --notes "Публичная альфа. Gent ID только на локальном стенде. Minecraft и игровой сервер недоступны. Windows и Linux открываются в браузере. macOS без нотариального заверения. Android с временной тестовой подписью. Не устанавливайте поверх других сборок. Не отключайте защиту системы." *.zip *.apk SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
