@@ -1,0 +1,61 @@
+name: Desktop alpha
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.4402.50 -OutputDirectory deps -ExcludeVersion -Source https://api.nuget.org/v3/index.json -NonInteractive
+          $pkg = 'deps/Microsoft.Web.WebView2'
+          mkdir app
+          Copy-Item launcher/web app -Recurse
+          Copy-Item "$pkg/lib/net462/Microsoft.Web.WebView2.Core.dll","$pkg/lib/net462/Microsoft.Web.WebView2.WinForms.dll","$pkg/runtimes/win-x64/native/WebView2Loader.dll" app
+          Copy-Item "$pkg/LICENSE*" app
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /target:winexe /platform:x64 /out:app/ASOSH-Launcher.exe /reference:app/Microsoft.Web.WebView2.Core.dll /reference:app/Microsoft.Web.WebView2.WinForms.dll desktop/Launcher.cs
+          if ($LASTEXITCODE) {throw "Compiler failure"}
+          $proc = Start-Process app/ASOSH-Launcher.exe -ArgumentList '--check' -PassThru
+          if (!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {throw "WebView2 smoke test failed $($proc.ExitCode)"}
+          Compress-Archive app/* ASOSH-Launcher-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ASOSH-Launcher-Windows-x64.zip
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth
+          bash desktop/build-linux.sh
+          sudo dpkg -i ASOSH-Launcher-amd64.deb
+          timeout 60 xvfb-run -a asosh-launcher --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: ASOSH-Launcher-amd64.deb
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - run: |
+          cd dist
+          sha256sum *.zip *.deb > SHA256-DESKTOP.txt
+          gh release upload v0.1.0-alpha --repo "$GITHUB_REPOSITORY" *.deb *.zip SHA256-DESKTOP.txt
+          gh release edit v0.1.0-alpha --repo "$GITHUB_REPOSITORY" --notes "Публичная альфа без входа и запуска Minecraft. Windows x64 требует Edge WebView2. Linux amd64 — пакет для Ubuntu 24.04 с WebKitGTK 4.1. Архивы Web запускаются в браузере. macOS без нотариального заверения. Android с временной тестовой подписью. Не отключайте защиту системы. SHA256-DESKTOP.txt для оконных Windows и Linux, SHA256SUMS.txt для остальных сборок."
+        env:
+          GH_TOKEN: ${{ github.token }}
